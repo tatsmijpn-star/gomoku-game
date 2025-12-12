@@ -1,0 +1,329 @@
+﻿<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ブラウザ五目並べ</title>
+    <style>
+        body {
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            background-color: #f0f2f5;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+        }
+
+        h1 { margin: 0 0 10px 0; color: #333; font-size: 1.5rem; }
+
+        .status-bar {
+            margin-bottom: 15px;
+            font-size: 1.2rem;
+            font-weight: bold;
+            color: #555;
+            display: flex;
+            gap: 15px;
+            align-items: center;
+        }
+
+        /* 盤面のデザイン（15x15） */
+        .board {
+            display: grid;
+            grid-template-columns: repeat(15, 1fr);
+            gap: 1px;
+            background-color: #333; /* 格子の線の色 */
+            border: 3px solid #333;
+            width: 100%;
+            max-width: 600px; /* PCでの最大幅 */
+            aspect-ratio: 1 / 1; /* 正方形を保つ */
+            box-shadow: 0 4px 10px rgba(0,0,0,0.2);
+        }
+
+        .cell {
+            background-color: #e6b422; /* 将棋盤っぽい色 */
+            position: relative;
+            cursor: pointer;
+        }
+
+        .cell:hover { background-color: #f0c950; }
+
+        /* 石のデザイン */
+        .stone {
+            width: 80%;
+            height: 80%;
+            border-radius: 50%;
+            position: absolute;
+            top: 10%;
+            left: 10%;
+            box-shadow: 2px 2px 2px rgba(0,0,0,0.3);
+        }
+        .stone.black { background-color: #000; background: radial-gradient(circle at 30% 30%, #555, #000); }
+        .stone.white { background-color: #fff; background: radial-gradient(circle at 30% 30%, #fff, #ccc); }
+
+        /* 直前の手を目立たせる */
+        .last-move::after {
+            content: '';
+            position: absolute;
+            top: 40%;
+            left: 40%;
+            width: 20%;
+            height: 20%;
+            background-color: red;
+            border-radius: 50%;
+        }
+
+        button {
+            margin-top: 20px;
+            padding: 10px 25px;
+            font-size: 1rem;
+            cursor: pointer;
+            background-color: #333;
+            color: white;
+            border: none;
+            border-radius: 5px;
+        }
+        button:hover { background-color: #555; }
+
+        /* スマホ調整 */
+        @media (max-width: 600px) {
+            .board { max-width: 95vw; }
+        }
+    </style>
+</head>
+<body>
+
+    <h1>五目並べ (VS CPU)</h1>
+    <div class="status-bar">
+        <span id="status">あなたの番（黒）です</span>
+    </div>
+
+    <div class="board" id="board">
+        </div>
+
+    <button onclick="resetGame()">リセット</button>
+
+<script>
+    const BOARD_SIZE = 15;
+    const WIN_LENGTH = 5;
+    const boardEl = document.getElementById('board');
+    const statusEl = document.getElementById('status');
+    
+    // 0:空, 1:プレイヤー(黒), 2:CPU(白)
+    let boardData = []; 
+    let gameActive = true;
+    let isCpuTurn = false;
+
+    // 初期化
+    function initGame() {
+        boardEl.innerHTML = '';
+        boardData = Array(BOARD_SIZE * BOARD_SIZE).fill(0);
+        gameActive = true;
+        isCpuTurn = false;
+        statusEl.innerText = "あなたの番（黒）です";
+        statusEl.style.color = "#555";
+
+        for (let i = 0; i < BOARD_SIZE * BOARD_SIZE; i++) {
+            const cell = document.createElement('div');
+            cell.classList.add('cell');
+            cell.dataset.index = i;
+            cell.addEventListener('click', onCellClick);
+            boardEl.appendChild(cell);
+        }
+    }
+
+    // プレイヤーのクリック処理
+    function onCellClick(e) {
+        const idx = parseInt(e.target.dataset.index);
+        
+        if (!gameActive || isCpuTurn || boardData[idx] !== 0) return;
+
+        putStone(idx, 1); // 黒を置く
+
+        if (checkWin(idx, 1)) {
+            endGame("あなたの勝ちです！🎉", "#d32f2f");
+            return;
+        }
+        if (!boardData.includes(0)) {
+            endGame("引き分けです", "#555");
+            return;
+        }
+
+        // CPUへ交代
+        isCpuTurn = true;
+        statusEl.innerText = "コンピュータ思考中...";
+        setTimeout(cpuMove, 100); // 少し待ってから実行（描画更新のため）
+    }
+
+    // 石を置く描画処理
+    function putStone(idx, player) {
+        boardData[idx] = player;
+        const cell = boardEl.children[idx];
+        
+        // 前の「最新の手」マークを消す
+        const last = document.querySelector('.last-move');
+        if (last) last.classList.remove('last-move');
+
+        // 石を追加
+        const stone = document.createElement('div');
+        stone.classList.add('stone', player === 1 ? 'black' : 'white');
+        stone.classList.add('last-move'); // 最新の手マーク
+        cell.appendChild(stone);
+    }
+
+    // CPUの思考ロジック（簡易評価型）
+    function cpuMove() {
+        if (!gameActive) return;
+
+        // 全ての空きマスに対してスコアを計算する
+        let bestScore = -1;
+        let bestMoves = [];
+
+        for (let i = 0; i < BOARD_SIZE * BOARD_SIZE; i++) {
+            if (boardData[i] !== 0) continue;
+
+            // 攻撃スコア（自分の石がどれだけ並ぶか）
+            let attackScore = evaluatePoint(i, 2); 
+            // 防御スコア（相手の石がどれだけ並ぶか＝阻止すべきか）
+            let defenseScore = evaluatePoint(i, 1);
+
+            // 防御を少し優先（負けないように）しつつ、勝てる時は勝つ
+            // 5連ができるなら最大優先
+            let score = Math.max(attackScore, defenseScore);
+
+            // 攻撃で5連なら即勝利なので超優先
+            if (attackScore >= 10000) score = 20000;
+            // 防御で5連（相手の勝利）を阻止するなら次点
+            else if (defenseScore >= 10000) score = 15000;
+            
+            // 中心に近いほど少し加点（序盤の定石）
+            const x = i % BOARD_SIZE;
+            const y = Math.floor(i / BOARD_SIZE);
+            const centerDist = Math.abs(x - 7) + Math.abs(y - 7);
+            score += (20 - centerDist); 
+
+            if (score > bestScore) {
+                bestScore = score;
+                bestMoves = [i];
+            } else if (score === bestScore) {
+                bestMoves.push(i);
+            }
+        }
+
+        // 最善手の中からランダムに選ぶ（同じ点数ならブレさせる）
+        const move = bestMoves[Math.floor(Math.random() * bestMoves.length)];
+        
+        putStone(move, 2); // 白を置く
+
+        if (checkWin(move, 2)) {
+            endGame("コンピュータの勝ちです…🤖", "#1976d2");
+        } else if (!boardData.includes(0)) {
+            endGame("引き分けです", "#555");
+        } else {
+            isCpuTurn = false;
+            statusEl.innerText = "あなたの番（黒）です";
+        }
+    }
+
+    // 指定した位置に置いた場合の評価点を計算
+    function evaluatePoint(idx, player) {
+        const x = idx % BOARD_SIZE;
+        const y = Math.floor(idx / BOARD_SIZE);
+        let maxLine = 0;
+        let openLines = 0; // 両端が空いているか
+
+        // 4方向（横、縦、右下、左下）をチェック
+        const directions = [[1,0], [0,1], [1,1], [1,-1]];
+
+        let totalScore = 0;
+
+        for (let d of directions) {
+            let count = 1; // 今置く石
+            let open = 0;
+
+            // 正方向へ探索
+            for (let k = 1; k < 5; k++) {
+                const nx = x + d[0] * k;
+                const ny = y + d[1] * k;
+                if (nx < 0 || nx >= BOARD_SIZE || ny < 0 || ny >= BOARD_SIZE) break;
+                const nIdx = ny * BOARD_SIZE + nx;
+                if (boardData[nIdx] === player) count++;
+                else if (boardData[nIdx] === 0) { open++; break; } // 空きなら伸びしろあり
+                else break; // 相手の石なら止まる
+            }
+
+            // 逆方向へ探索
+            for (let k = 1; k < 5; k++) {
+                const nx = x - d[0] * k;
+                const ny = y - d[1] * k;
+                if (nx < 0 || nx >= BOARD_SIZE || ny < 0 || ny >= BOARD_SIZE) break;
+                const nIdx = ny * BOARD_SIZE + nx;
+                if (boardData[nIdx] === player) count++;
+                else if (boardData[nIdx] === 0) { open++; break; }
+                else break;
+            }
+
+            // スコア付け
+            if (count >= 5) totalScore += 10000; // 5連（勝利確定）
+            else if (count === 4) {
+                if (open >= 1) totalScore += 5000; // 4連（止めないと負け）
+                else totalScore += 1000; // 棒4（片方ふさがってる）
+            } 
+            else if (count === 3) {
+                if (open >= 2) totalScore += 1000; // 活き3（両端空き）
+                else totalScore += 100;
+            }
+            else if (count === 2 && open >= 2) {
+                totalScore += 10;
+            }
+        }
+        return totalScore;
+    }
+
+    // 勝敗判定
+    function checkWin(idx, player) {
+        const x = idx % BOARD_SIZE;
+        const y = Math.floor(idx / BOARD_SIZE);
+        const directions = [[1,0], [0,1], [1,1], [1,-1]];
+
+        for (let d of directions) {
+            let count = 1;
+            // 正方向
+            for (let k = 1; k < 5; k++) {
+                const nx = x + d[0] * k;
+                const ny = y + d[1] * k;
+                if (nx < 0 || nx >= BOARD_SIZE || ny < 0 || ny >= BOARD_SIZE) break;
+                if (boardData[ny * BOARD_SIZE + nx] !== player) break;
+                count++;
+            }
+            // 逆方向
+            for (let k = 1; k < 5; k++) {
+                const nx = x - d[0] * k;
+                const ny = y - d[1] * k;
+                if (nx < 0 || nx >= BOARD_SIZE || ny < 0 || ny >= BOARD_SIZE) break;
+                if (boardData[ny * BOARD_SIZE + nx] !== player) break;
+                count++;
+            }
+            if (count >= 5) return true;
+        }
+        return false;
+    }
+
+    function endGame(msg, color) {
+        gameActive = false;
+        statusEl.innerText = msg;
+        statusEl.style.color = color;
+    }
+
+    function resetGame() {
+        initGame();
+    }
+
+    // 初回起動
+    initGame();
+</script>
+
+</body>
+</html>
